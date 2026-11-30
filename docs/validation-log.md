@@ -13,8 +13,11 @@ This log records commands actually run in the assessment workspace. It distingui
 | Final Terraform recheck with `terraform init -backend=false -reconfigure`, `terraform fmt -recursive`, `terraform fmt -check -recursive`, and both environment validations | **PASS** — Terraform v1.17.2 initialized the modules/providers without contacting the S3 backend, formatting passed, and both configurations returned `Success! The configuration is valid.` |
 | `kubectl kustomize deploy\k8s\overlays\staging` and `...\prod` | **PASS** — both environment overlays built. |
 | `kubectl kustomize deploy\argocd\platform\staging` and `...\prod` | **PASS** — both controller overlays built. |
+| `docker build --pull --file Dockerfile --tag zenith-checkout:local .` | **PASS** — final `linux/amd64` image built; ID `sha256:f6525433204006dd66c99e4d452d5e171ca63440b2965ff2925981ebf791ccba`. |
+| Live container `/healthz`, `/missing`, and Docker healthcheck | **PASS** — `/healthz` returned 200 JSON, `/missing` returned 404, Docker health state was `healthy`; actual logs are below. |
+| Trivy `0.76.2` HIGH/CRITICAL scan of the final exported image | **PASS** — exit code `0`, 0 Alpine OS findings and 0 Python package findings, without `--ignore-unfixed`. |
 | PyYAML parse of repository `*.yaml` and `*.yml` files | **PASS** — `PASS: parsed 24 YAML/YML files`. PyYAML was installed into a temporary directory only. |
-| `go run github.com/rhysd/actionlint/cmd/actionlint@latest -color=false .github\workflows\ci.yml` | **PASS** — actionlint v1.7.12 reported no workflow or expression errors. |
+| `go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -color=false .github\workflows\ci.yml` | **PASS** — actionlint v1.7.12 reported no workflow or expression errors. |
 
 Final unit-test output:
 
@@ -75,15 +78,59 @@ unreachable network.
 
 No AWS credential environment variables, `~\.aws\credentials`, `~\.aws\config`, or SSO cache were present. `CLOUDFLARE_API_TOKEN` and `TF_VAR_cloudflare_api_token` were also unset. The example backend bucket is intentionally a placeholder. Therefore no real state initialization, AWS/Cloudflare refresh, saved `*.tfplan`, rendered plan, or apply was possible. Supply a real secured state bucket and authorized short-lived AWS/Cloudflare credentials, then rerun the exact commands in [README.md](../README.md).
 
-## Actual container/scan limitations
+## Actual container build and scan
 
-`docker info` showed a Docker CLI, but the Linux engine was not running. The actual container build command returned exit code `1`:
+Docker Desktop was initially stopped. The first `docker info` failed with exit code `-1`, and the first build attempt returned:
 
 ```text
 ERROR: failed to connect to the docker API at npipe:////./pipe/dockerDesktopLinuxEngine; check if the path is correct and if the daemon is running: open //./pipe/dockerDesktopLinuxEngine: The system cannot find the file specified.
 ```
 
-Consequently, no local image was built and no Trivy image scan was run. `trivy`, `aws`, `gh`, and `terraform` were initially absent from `PATH`; Terraform was downloaded temporarily for syntax validation, but Trivy/AWS/GitHub CLIs were not installed.
+Docker Desktop was then started with `docker desktop start`; the Linux engine reported version `29.8.1`. The final image was built from the repository root with `docker build --pull --file Dockerfile --tag zenith-checkout:local .`. It completed successfully for `linux/amd64`; the final image ID was `sha256:f6525433204006dd66c99e4d452d5e171ca63440b2965ff2925981ebf791ccba` (86,678,829 bytes).
+
+The final container ran with Docker health state `healthy`. Live HTTP checks and actual structured logs:
+
+```text
+GET /healthz -> 200 {"status":"ok"}
+GET /missing -> 404
+
+{"level": "INFO", "message": "server_started", "port": 8080}
+{"level": "INFO", "message": "\"GET /healthz HTTP/1.1\" 200 -", "client": "127.0.0.1"}
+{"level": "INFO", "message": "\"GET /healthz HTTP/1.1\" 200 -", "client": "172.17.0.1"}
+{"level": "INFO", "message": "\"GET /missing HTTP/1.1\" 404 -", "client": "172.17.0.1"}
+```
+
+Trivy `0.76.2` scanned the exported final image using the same HIGH/CRITICAL failure threshold as CI, without suppressing unfixed findings. The image was exported and scanned with:
+
+```powershell
+docker save --output "$env:TEMP\zenith-assessment-trivy\zenith-checkout-final.tar" zenith-checkout:local
+docker run --rm `
+ -v "$env:TEMP\zenith-assessment-trivy:/scan:ro" `
+ -v "$env:TEMP\zenith-trivy-cache:/root/.cache" `
+ aquasec/trivy:0.76.2 image `
+ --cache-dir /root/.cache/trivy `
+ --input /scan/zenith-checkout-final.tar `
+ --scanners vuln --severity HIGH,CRITICAL --exit-code 1 --format table
+```
+
+Final result:
+
+```text
+Detected OS family="alpine" version="3.24.4"
+
+Target                                                       Type       Vulnerabilities
+/scan/zenith-checkout-final.tar (alpine 3.24.4)             alpine     0
+usr/local/lib/python3.12/site-packages/pip-25.0.1...       python-pkg 0
+```
+
+The scan command exited `0`; no HIGH or CRITICAL findings were reported. The investigation also captured real failing scans, rather than weakening the CI gate:
+
+- The original Debian 13.7 image had `Total: 4 (HIGH: 4, CRITICAL: 0)` with fixed packages: apt/libapt-pkg (`CVE-2026-109518`), libzstd1 (`CVE-2026-124851`), and zlib1g (`CVE-2026-85091`). Updating Debian packages removed those fixable findings, but a scan without `--ignore-unfixed` then reported `Total: 53 (HIGH: 53, CRITICAL: 0)`.
+- An unpatched Alpine 3.24.4 image reported `Total: 16 (HIGH: 16, CRITICAL: 0)`, including outdated `krb5-libs`. Adding `RUN apk upgrade --no-cache` updated the OS packages; the final no-suppression scan then reported zero HIGH/CRITICAL issues.
+
+The Dockerfile uses Alpine because this dependency-free Python demo runs correctly on musl, and the refreshed package set passes the configured gate. If native Python dependencies are added later, validate their Alpine/musl compatibility and repeat the image scan.
+
+`trivy`, `aws`, `gh`, and `terraform` were initially absent from `PATH`. Terraform was downloaded temporarily for syntax validation, and Trivy was run from its official container image. AWS/GitHub CLIs and credentials are still unavailable; no cloud plan, publish, or live Actions run is claimed.
 
 ## Validation issues found and fixed
 

@@ -10,7 +10,7 @@ This repository implements the assessment as a local, reviewable reference. It i
 - `.github/workflows/ci.yml`: unit tests, container build, Trivy gate, GitHub OIDC/ECR publishing, staging promotion + health gate, then production approval + health gate.
 - `deploy/argocd`: app-of-apps root and per-cluster ApplicationSets for checkout and platform controllers.
 - `deploy/k8s`: HTTPS-only ALB ingress, `/healthz`, Argo Rollouts canary, health analysis, Karpenter node pools, and environment overlays.
-- `app/` and `Dockerfile`: dependency-free HTTP demo service and container health check.
+- `app/` and `Dockerfile`: dependency-free HTTP demo service in a non-root Alpine image, with refreshed OS packages and a container health check.
 - `SECURITY.md`, `ON-CALL.md`, `COST_NOTES.md`, `dashboards.md`, and `docs/bug-fix-notes.md`: operational decisions and assessment-specific findings.
 
 ## Key Decisions
