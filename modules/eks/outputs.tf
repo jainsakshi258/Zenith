@@ -22,10 +22,6 @@ output "karpenter_node_role_name" {
   value = aws_iam_role.karpenter_nodes.name
 }
 
-output "karpenter_node_instance_profile" {
-  value = aws_iam_instance_profile.karpenter_nodes.name
-}
-
 output "karpenter_interruption_queue_name" {
   value = aws_sqs_queue.karpenter.name
 }

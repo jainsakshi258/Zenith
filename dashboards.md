@@ -38,15 +38,25 @@ groups:
       - alert: CheckoutAvailabilitySLOBurn
         expr: |
           (
-            sum(rate(http_server_request_duration_seconds_count{service_name="checkout",http_route="/checkout",http_status_code=~"5.."}[5m]))
-            /
-            sum(rate(http_server_request_duration_seconds_count{service_name="checkout",http_route="/checkout"}[5m]))
-          ) > 0.001
+            (
+              sum(rate(http_server_request_duration_seconds_count{service_name="checkout",http_route="/checkout",http_status_code=~"5.."}[5m]))
+              /
+              sum(rate(http_server_request_duration_seconds_count{service_name="checkout",http_route="/checkout"}[5m]))
+            ) / 0.001 > 14.4
+          )
+          and
+          (
+            (
+              sum(rate(http_server_request_duration_seconds_count{service_name="checkout",http_route="/checkout",http_status_code=~"5.."}[1h]))
+              /
+              sum(rate(http_server_request_duration_seconds_count{service_name="checkout",http_route="/checkout"}[1h]))
+            ) / 0.001 > 14.4
+          )
         for: 5m
         labels:
           severity: page
         annotations:
-          summary: "Checkout is burning the 99.9% monthly availability budget"
+          summary: "Checkout is burning the 99.9% monthly availability budget faster than 14.4x over both 5m and 1h windows"
       - alert: CheckoutFiveMinuteErrorRateAboveTwoPercent
         expr: |
           (

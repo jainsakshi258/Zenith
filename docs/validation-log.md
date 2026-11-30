@@ -10,9 +10,11 @@ This log records commands actually run in the assessment workspace. It distingui
 | `terraform fmt -recursive` followed by `terraform fmt -check -recursive` | **PASS** — all Terraform files formatted. |
 | `terraform -chdir=envs/prod validate -no-color` | **PASS** — `Success! The configuration is valid.` |
 | `terraform -chdir=envs/staging validate -no-color` | **PASS** — `Success! The configuration is valid.` |
+| Final Terraform recheck with `terraform init -backend=false -reconfigure`, `terraform fmt -recursive`, `terraform fmt -check -recursive`, and both environment validations | **PASS** — Terraform v1.17.2 initialized the modules/providers without contacting the S3 backend, formatting passed, and both configurations returned `Success! The configuration is valid.` |
 | `kubectl kustomize deploy\k8s\overlays\staging` and `...\prod` | **PASS** — both environment overlays built. |
 | `kubectl kustomize deploy\argocd\platform\staging` and `...\prod` | **PASS** — both controller overlays built. |
 | PyYAML parse of repository `*.yaml` and `*.yml` files | **PASS** — `PASS: parsed 24 YAML/YML files`. PyYAML was installed into a temporary directory only. |
+| `go run github.com/rhysd/actionlint/cmd/actionlint@latest -color=false .github\workflows\ci.yml` | **PASS** — actionlint v1.7.12 reported no workflow or expression errors. |
 
 Final unit-test output:
 
@@ -31,7 +33,9 @@ OK
 Promoted 123456789012.dkr.ecr.us-east-1.amazonaws.com/zenith-checkout@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa to staging in <temporary test directory>
 ```
 
-Terraform used for local validation: `Terraform v1.17.2`; installed providers were AWS `5.100.0`, Cloudflare `4.52.10`, and TLS `4.4.2`. The binary and PyYAML install were in temporary directories, not repository dependencies.
+Terraform used for local validation: `Terraform v1.17.2`; installed providers were AWS `5.100.0`, Cloudflare `4.52.10`, and TLS `4.4.2`. The binary and PyYAML install were in temporary directories, not repository dependencies. Workflow validation used actionlint `v1.7.12`; all third-party workflow actions are pinned to full commit SHAs resolved from their published tags.
+
+During the final provider initialization, the first Cloudflare provider download attempt ended with `wsarecv: An existing connection was forcibly closed by the remote host`. Retrying initialization succeeded; this transient registry/network error did not prevent formatting or validation. Initialization used `-backend=false`, so it did not authenticate to AWS or create a plan.
 
 ## Actual Terraform plan/backend errors
 
@@ -103,6 +107,8 @@ The unsupported managed-ruleset version argument was removed and the Cloudflare 
 
 The three supplied CI messages and their dependency analysis are transcribed in [bug-fix-notes.md](bug-fix-notes.md). They are assignment-provided evidence: missing Dockerfile/build context is the root cause of Trivy's missing local image; the expired AWS session is a separate OIDC/ECR authentication failure. No real GitHub Actions job logs were available in this workspace.
 
+The workflow also runs on pull requests without `id-token: write`. Publishing is a separate job that receives the *same scanned image* via a one-day Actions artifact; it does not rebuild. Publishing is limited to main/tag push events and verifies immutable ECR tags are either absent or already reference the scanned image before pushing/retrying.
+
 ## Remaining external deliverables
 
-This folder began without a Git repository, configured author, GitHub CLI, remote, or authenticated GitHub session. A local eight-commit history was created with Copilot as the author and the required co-author trailer; it has no remote and has not been published. The public GitHub repository and live CI run remain unfulfilled until an owner creates/provides a remote and pushes with their own authorized GitHub credentials. Do not publish the confidential assessment PDF; it is excluded by `.gitignore`.
+This folder began without a Git repository, configured author, GitHub CLI, remote, or authenticated GitHub session. A local history was created with Copilot as the author and the required co-author trailer; its final commit count is recorded in Git. It has no remote and has not been published. The public GitHub repository and live CI run remain unfulfilled until an owner creates/provides a remote and pushes with their own authorized GitHub credentials. Do not publish the confidential assessment PDF; it is excluded by `.gitignore`.

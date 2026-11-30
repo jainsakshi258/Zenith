@@ -26,6 +26,7 @@ module "network" {
 module "eks" {
   source              = "../../modules/eks"
   name                = local.name
+  aws_region          = var.aws_region
   kubernetes_version  = var.kubernetes_version
   private_subnet_ids  = module.network.private_subnet_ids
   node_instance_types = var.node_instance_types

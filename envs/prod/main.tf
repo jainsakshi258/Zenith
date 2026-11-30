@@ -26,6 +26,7 @@ module "network" {
 module "eks" {
   source              = "../../modules/eks"
   name                = local.name
+  aws_region          = var.aws_region
   kubernetes_version  = var.kubernetes_version
   private_subnet_ids  = module.network.private_subnet_ids
   node_instance_types = var.node_instance_types
@@ -152,7 +153,7 @@ resource "aws_iam_role_policy" "github_deploy" {
         Effect = "Allow"
         Action = [
           "ecr:BatchCheckLayerAvailability", "ecr:CompleteLayerUpload",
-          "ecr:DescribeImages", "ecr:InitiateLayerUpload", "ecr:PutImage",
+          "ecr:BatchGetImage", "ecr:DescribeImages", "ecr:InitiateLayerUpload", "ecr:PutImage",
           "ecr:UploadLayerPart"
         ]
         Resource = aws_ecr_repository.checkout.arn

@@ -47,3 +47,6 @@ spec:
   tags:
     Environment: prod
     ManagedBy: karpenter
+    eks:eks-cluster-name: zenith-prod
+    kubernetes.io/cluster/zenith-prod: owned
+    topology.kubernetes.io/region: us-east-1

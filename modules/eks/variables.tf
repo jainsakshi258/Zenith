@@ -2,6 +2,10 @@ variable "name" {
   type = string
 }
 
+variable "aws_region" {
+  type = string
+}
+
 variable "kubernetes_version" {
   type    = string
   default = "1.34"

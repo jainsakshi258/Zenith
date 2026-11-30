@@ -47,3 +47,6 @@ spec:
   tags:
     Environment: staging
     ManagedBy: karpenter
+    eks:eks-cluster-name: zenith-staging
+    kubernetes.io/cluster/zenith-staging: owned
+    topology.kubernetes.io/region: us-east-1

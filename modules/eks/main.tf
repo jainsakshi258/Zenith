@@ -1,5 +1,7 @@
 data "aws_partition" "current" {}
 
+data "aws_caller_identity" "current" {}
+
 resource "aws_iam_role" "cluster" {
   name = "${var.name}-eks-cluster"
   assume_role_policy = jsonencode({
@@ -167,8 +169,9 @@ resource "aws_iam_role_policy" "karpenter_controller" {
         Effect = "Allow"
         Action = [
           "ec2:DescribeAvailabilityZones",
-          "ec2:DescribeImages", "ec2:DescribeInstanceTypeOfferings",
-          "ec2:DescribeInstanceTypes", "ec2:DescribeInstances",
+          "ec2:DescribeCapacityReservations", "ec2:DescribeImages",
+          "ec2:DescribeInstanceTypeOfferings", "ec2:DescribeInstanceTypes",
+          "ec2:DescribeInstances", "ec2:DescribeLaunchTemplateVersions",
           "ec2:DescribeLaunchTemplates", "ec2:DescribeSecurityGroups",
           "ec2:DescribeSpotPriceHistory", "ec2:DescribeSubnets",
           "ec2:DescribeVolumes"
@@ -176,12 +179,71 @@ resource "aws_iam_role_policy" "karpenter_controller" {
         Resource = "*"
       },
       {
+        Effect = "Allow"
+        Action = ["ec2:RunInstances", "ec2:CreateFleet"]
+        Resource = [
+          "arn:${data.aws_partition.current.partition}:ec2:${var.aws_region}::image/*",
+          "arn:${data.aws_partition.current.partition}:ec2:${var.aws_region}::snapshot/*",
+          "arn:${data.aws_partition.current.partition}:ec2:${var.aws_region}:*:security-group/*",
+          "arn:${data.aws_partition.current.partition}:ec2:${var.aws_region}:*:subnet/*",
+          "arn:${data.aws_partition.current.partition}:ec2:${var.aws_region}:*:capacity-reservation/*",
+          "arn:${data.aws_partition.current.partition}:ec2:${var.aws_region}:*:placement-group/*"
+        ]
+      },
+      {
         Effect   = "Allow"
-        Action   = ["ec2:CreateFleet", "ec2:CreateLaunchTemplate", "ec2:RunInstances", "ec2:CreateTags"]
-        Resource = "*"
+        Action   = ["ec2:RunInstances", "ec2:CreateFleet"]
+        Resource = "arn:${data.aws_partition.current.partition}:ec2:${var.aws_region}:*:launch-template/*"
+        Condition = {
+          StringEquals = {
+            "aws:ResourceTag/kubernetes.io/cluster/${var.name}" = "owned"
+          }
+          StringLike = {
+            "aws:ResourceTag/karpenter.sh/nodepool" = "*"
+          }
+        }
+      },
+      {
+        Effect = "Allow"
+        Action = ["ec2:RunInstances", "ec2:CreateFleet", "ec2:CreateLaunchTemplate"]
+        Resource = [
+          "arn:${data.aws_partition.current.partition}:ec2:${var.aws_region}:*:fleet/*",
+          "arn:${data.aws_partition.current.partition}:ec2:${var.aws_region}:*:instance/*",
+          "arn:${data.aws_partition.current.partition}:ec2:${var.aws_region}:*:volume/*",
+          "arn:${data.aws_partition.current.partition}:ec2:${var.aws_region}:*:network-interface/*",
+          "arn:${data.aws_partition.current.partition}:ec2:${var.aws_region}:*:launch-template/*",
+          "arn:${data.aws_partition.current.partition}:ec2:${var.aws_region}:*:spot-instances-request/*"
+        ]
         Condition = {
           StringEquals = {
             "aws:RequestTag/kubernetes.io/cluster/${var.name}" = "owned"
+            "aws:RequestTag/eks:eks-cluster-name"              = var.name
+          }
+          StringLike = {
+            "aws:RequestTag/karpenter.sh/nodepool" = "*"
+          }
+        }
+      },
+      {
+        Effect = "Allow"
+        Action = ["ec2:CreateTags"]
+        Resource = [
+          "arn:${data.aws_partition.current.partition}:ec2:${var.aws_region}:*:fleet/*",
+          "arn:${data.aws_partition.current.partition}:ec2:${var.aws_region}:*:instance/*",
+          "arn:${data.aws_partition.current.partition}:ec2:${var.aws_region}:*:volume/*",
+          "arn:${data.aws_partition.current.partition}:ec2:${var.aws_region}:*:network-interface/*",
+          "arn:${data.aws_partition.current.partition}:ec2:${var.aws_region}:*:launch-template/*",
+          "arn:${data.aws_partition.current.partition}:ec2:${var.aws_region}:*:spot-instances-request/*"
+        ]
+        Condition = {
+          StringEquals = {
+            "aws:RequestTag/kubernetes.io/cluster/${var.name}" = "owned"
+            "aws:RequestTag/eks:eks-cluster-name"              = var.name
+            "ec2:CreateAction" = [
+              "RunInstances",
+              "CreateFleet",
+              "CreateLaunchTemplate"
+            ]
           }
           StringLike = {
             "aws:RequestTag/karpenter.sh/nodepool" = "*"
@@ -190,11 +252,40 @@ resource "aws_iam_role_policy" "karpenter_controller" {
       },
       {
         Effect   = "Allow"
-        Action   = ["ec2:DeleteLaunchTemplate", "ec2:TerminateInstances"]
-        Resource = "*"
+        Action   = ["ec2:CreateTags"]
+        Resource = "arn:${data.aws_partition.current.partition}:ec2:${var.aws_region}:*:instance/*"
         Condition = {
           StringEquals = {
             "aws:ResourceTag/kubernetes.io/cluster/${var.name}" = "owned"
+          }
+          StringLike = {
+            "aws:ResourceTag/karpenter.sh/nodepool" = "*"
+          }
+          StringEqualsIfExists = {
+            "aws:RequestTag/eks:eks-cluster-name" = var.name
+          }
+          "ForAllValues:StringEquals" = {
+            "aws:TagKeys" = ["eks:eks-cluster-name", "karpenter.sh/nodeclaim", "Name"]
+          }
+        }
+      },
+      {
+        Effect = "Allow"
+        Action = [
+          "ec2:TerminateInstances",
+          "ec2:RebootInstances",
+          "ec2:DeleteLaunchTemplate"
+        ]
+        Resource = [
+          "arn:${data.aws_partition.current.partition}:ec2:${var.aws_region}:*:instance/*",
+          "arn:${data.aws_partition.current.partition}:ec2:${var.aws_region}:*:launch-template/*"
+        ]
+        Condition = {
+          StringEquals = {
+            "aws:ResourceTag/kubernetes.io/cluster/${var.name}" = "owned"
+          }
+          StringLike = {
+            "aws:ResourceTag/karpenter.sh/nodepool" = "*"
           }
         }
       },
@@ -208,8 +299,53 @@ resource "aws_iam_role_policy" "karpenter_controller" {
       },
       {
         Effect   = "Allow"
-        Action   = ["iam:GetInstanceProfile", "iam:CreateInstanceProfile", "iam:TagInstanceProfile", "iam:AddRoleToInstanceProfile", "iam:RemoveRoleFromInstanceProfile", "iam:DeleteInstanceProfile"]
-        Resource = "arn:${data.aws_partition.current.partition}:iam::*:instance-profile/${var.name}-karpenter-*"
+        Action   = ["iam:CreateInstanceProfile"]
+        Resource = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:instance-profile/*"
+        Condition = {
+          StringEquals = {
+            "aws:RequestTag/kubernetes.io/cluster/${var.name}" = "owned"
+            "aws:RequestTag/eks:eks-cluster-name"              = var.name
+            "aws:RequestTag/topology.kubernetes.io/region"     = var.aws_region
+          }
+          StringLike = {
+            "aws:RequestTag/karpenter.k8s.aws/ec2nodeclass" = "*"
+          }
+        }
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["iam:TagInstanceProfile"]
+        Resource = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:instance-profile/*"
+        Condition = {
+          StringEquals = {
+            "aws:ResourceTag/kubernetes.io/cluster/${var.name}" = "owned"
+            "aws:ResourceTag/topology.kubernetes.io/region"     = var.aws_region
+            "aws:RequestTag/kubernetes.io/cluster/${var.name}"  = "owned"
+            "aws:RequestTag/eks:eks-cluster-name"               = var.name
+            "aws:RequestTag/topology.kubernetes.io/region"      = var.aws_region
+          }
+          StringLike = {
+            "aws:ResourceTag/karpenter.k8s.aws/ec2nodeclass" = "*"
+            "aws:RequestTag/karpenter.k8s.aws/ec2nodeclass"  = "*"
+          }
+        }
+      },
+      {
+        Effect = "Allow"
+        Action = [
+          "iam:AddRoleToInstanceProfile", "iam:RemoveRoleFromInstanceProfile",
+          "iam:DeleteInstanceProfile", "iam:GetInstanceProfile"
+        ]
+        Resource = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:instance-profile/*"
+        Condition = {
+          StringEquals = {
+            "aws:ResourceTag/kubernetes.io/cluster/${var.name}" = "owned"
+            "aws:ResourceTag/topology.kubernetes.io/region"     = var.aws_region
+          }
+          StringLike = {
+            "aws:ResourceTag/karpenter.k8s.aws/ec2nodeclass" = "*"
+          }
+        }
       },
       {
         Effect   = "Allow"
@@ -259,12 +395,6 @@ resource "aws_iam_role_policy_attachment" "karpenter_nodes" {
   ])
   role       = aws_iam_role.karpenter_nodes.name
   policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/${each.value}"
-}
-
-resource "aws_iam_instance_profile" "karpenter_nodes" {
-  name = "${var.name}-karpenter-nodes"
-  role = aws_iam_role.karpenter_nodes.name
-  tags = var.tags
 }
 
 resource "aws_eks_access_entry" "karpenter_nodes" {

@@ -5,9 +5,17 @@ on:
     branches: [main]
     tags: ["v*"]
     paths-ignore:
-      - "deploy/k8s/overlays/**"
-      - "README.md"
       - "docs/**"
+      - "deploy/**"
+      - "envs/**"
+      - "modules/**"
+      - "README.md"
+      - "SECURITY.md"
+      - "ON-CALL.md"
+      - "COST_NOTES.md"
+      - "dashboards.md"
+  pull_request:
+    branches: [main]
   workflow_dispatch:
     inputs:
       pause_prod_deploy:
@@ -28,25 +36,20 @@ env:
   ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
 
 jobs:
-  build-test-scan-publish:
+  build-test-scan:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write
     outputs:
       image_tag: ${{ steps.meta.outputs.image_tag }}
-      registry: ${{ steps.login-ecr.outputs.registry }}
-      digest: ${{ steps.publish.outputs.digest }}
-      image_uri: ${{ steps.publish.outputs.image_uri }}
+      semver_tag: ${{ steps.meta.outputs.semver_tag }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
-      - name: Require configured ECR repository
-        run: test -n "$ECR_REPOSITORY" || { echo "Repository variable ECR_REPOSITORY is required" >&2; exit 1; }
       - name: Compute immutable image tags
         id: meta
         shell: bash
@@ -58,34 +61,96 @@ jobs:
       - name: Build from repository root
         run: docker build --file ./Dockerfile --tag checkout:${{ steps.meta.outputs.image_tag }} .
       - name: Fail on high or critical vulnerabilities
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2 # v0.28.0
         with:
           image-ref: checkout:${{ steps.meta.outputs.image_tag }}
           vuln-type: os,library
           severity: HIGH,CRITICAL
           exit-code: "1"
+      - name: Save the exact scanned image for the publishing job
+        run: docker save checkout:${{ steps.meta.outputs.image_tag }} --output checkout-image.tar
+      - name: Transfer the scanned image between isolated jobs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: checkout-image-${{ github.sha }}
+          path: checkout-image.tar
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    needs: build-test-scan
+    if: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      registry: ${{ steps.login-ecr.outputs.registry }}
+      digest: ${{ steps.publish.outputs.digest }}
+      image_uri: ${{ steps.publish.outputs.image_uri }}
+    steps:
+      - name: Download the exact image that passed the scan
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: checkout-image-${{ github.sha }}
+      - name: Load the scanned image
+        run: docker load --input checkout-image.tar
+      - name: Require publishing configuration
+        run: |
+          test -n "$ECR_REPOSITORY" || { echo "Repository variable ECR_REPOSITORY is required" >&2; exit 1; }
+          test -n "$AWS_REGION" || { echo "Repository variable AWS_REGION is required" >&2; exit 1; }
+          test -n "${{ vars.AWS_PUBLISH_ROLE_ARN }}" || { echo "Repository variable AWS_PUBLISH_ROLE_ARN is required" >&2; exit 1; }
       - name: Configure short-lived AWS credentials via GitHub OIDC
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
         with:
           role-to-assume: ${{ vars.AWS_PUBLISH_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
           role-session-name: github-checkout-publish
       - name: Login to ECR using the fresh OIDC session
         id: login-ecr
-        uses: aws-actions/amazon-ecr-login@v2
+        uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2
       - name: Publish the exact scanned image with SHA and optional SemVer tags
         id: publish
         shell: bash
         env:
           REGISTRY: ${{ steps.login-ecr.outputs.registry }}
-          IMAGE_TAG: ${{ steps.meta.outputs.image_tag }}
-          SEMVER_TAG: ${{ steps.meta.outputs.semver_tag }}
+          IMAGE_TAG: ${{ github.sha }}
+          SEMVER_TAG: ${{ needs.build-test-scan.outputs.semver_tag }}
         run: |
-          docker tag "checkout:$IMAGE_TAG" "$REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
-          docker push "$REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+          set -euo pipefail
+          local_config="$(docker image inspect --format='{{.Id}}' "checkout:$IMAGE_TAG")"
+          publish_immutable_tag() {
+            local tag="$1"
+            local response
+            local remote_config
+            response="$(aws ecr batch-get-image \
+              --repository-name "$ECR_REPOSITORY" \
+              --image-ids "imageTag=$tag" \
+              --output json)"
+            remote_config="$(printf '%s' "$response" | python3 -c '
+          import json, sys
+          result = json.load(sys.stdin)
+          images = result.get("images", [])
+          if images:
+              print(json.loads(images[0]["imageManifest"])["config"]["digest"])
+          elif len(result.get("failures", [])) == 1 and result["failures"][0]["failureCode"] == "ImageNotFound":
+              print("MISSING")
+          else:
+              raise SystemExit(f"Unexpected ECR response: {result}")
+          ')"
+            if [[ "$remote_config" == "$local_config" ]]; then
+              echo "ECR tag $tag already points to the exact scanned image; skipping immutable-tag push."
+            elif [[ "$remote_config" == "MISSING" ]]; then
+              docker tag "checkout:$IMAGE_TAG" "$REGISTRY/$ECR_REPOSITORY:$tag"
+              docker push "$REGISTRY/$ECR_REPOSITORY:$tag"
+            else
+              echo "Refusing to overwrite immutable ECR tag $tag: remote config $remote_config differs from scanned image $local_config." >&2
+              return 1
+            fi
+          }
+          publish_immutable_tag "$IMAGE_TAG"
           if [[ -n "$SEMVER_TAG" ]]; then
-            docker tag "$REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" "$REGISTRY/$ECR_REPOSITORY:$SEMVER_TAG"
-            docker push "$REGISTRY/$ECR_REPOSITORY:$SEMVER_TAG"
+            publish_immutable_tag "$SEMVER_TAG"
           fi
           digest="$(aws ecr describe-images \
             --repository-name "$ECR_REPOSITORY" \
@@ -98,21 +163,21 @@ jobs:
 
   # GitHub requires reviewers configured on the staging Environment before this job can run.
   promote-staging:
-    needs: build-test-scan-publish
+    needs: [build-test-scan, publish]
     if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     environment: staging
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: main
           token: ${{ secrets.GITHUB_TOKEN }}
       - name: Set the staging target to the published digest
         env:
-          IMAGE_URI: ${{ needs.build-test-scan-publish.outputs.image_uri }}
-          IMAGE_DIGEST: ${{ needs.build-test-scan-publish.outputs.digest }}
+          IMAGE_URI: ${{ needs.publish.outputs.image_uri }}
+          IMAGE_DIGEST: ${{ needs.publish.outputs.digest }}
         run: |
           python scripts/promote.py staging "$IMAGE_URI" "$IMAGE_DIGEST"
           git config user.name "github-actions[bot]"
@@ -144,7 +209,7 @@ jobs:
 
   # This is intentionally a second approval gate; a failed staging gate blocks this dependent job.
   promote-production:
-    needs: [build-test-scan-publish, promote-staging]
+    needs: [build-test-scan, publish, promote-staging]
     # The repository variable and manual input are independent emergency pause controls.
     if: ${{ github.ref == 'refs/heads/main' && vars.PAUSE_PROD_DEPLOYS != 'true' && inputs.pause_prod_deploy != true }}
     runs-on: ubuntu-latest
@@ -152,7 +217,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: main
           token: ${{ secrets.GITHUB_TOKEN }}
@@ -163,8 +228,8 @@ jobs:
       - name: Promote the exact staging digest to production
         id: promote
         env:
-          IMAGE_URI: ${{ needs.build-test-scan-publish.outputs.image_uri }}
-          IMAGE_DIGEST: ${{ needs.build-test-scan-publish.outputs.digest }}
+          IMAGE_URI: ${{ needs.publish.outputs.image_uri }}
+          IMAGE_DIGEST: ${{ needs.publish.outputs.digest }}
         run: |
           python scripts/promote.py prod "$IMAGE_URI" "$IMAGE_DIGEST"
           git config user.name "github-actions[bot]"
