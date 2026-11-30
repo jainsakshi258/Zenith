@@ -1,0 +1,17 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: checkout-health
+  namespace: checkout
+spec:
+  metrics:
+    - name: healthz-200
+      interval: 30s
+      count: 3
+      successCondition: result.status == 200
+      failureLimit: 1
+      provider:
+        web:
+          url: https://checkout.example.com/healthz
+          timeoutSeconds: 5
+          jsonPath: "{.status}"

@@ -1,0 +1,22 @@
+resources:
+  - ../../base
+  - karpenter.yaml
+images:
+  - name: checkout
+    newName: 000000000000.dkr.ecr.us-east-1.amazonaws.com/zenith-checkout
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+patches:
+  - target:
+      kind: Ingress
+      name: checkout
+    patch: |-
+      - op: replace
+        path: /spec/rules/0/host
+        value: staging-checkout.example.com
+  - target:
+      kind: AnalysisTemplate
+      name: checkout-health
+    patch: |-
+      - op: replace
+        path: /spec/metrics/0/provider/web/url
+        value: https://staging-checkout.example.com/healthz
