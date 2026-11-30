@@ -1,0 +1,5 @@
+bucket       = "replace-with-unique-terraform-state-bucket"
+key          = "zenith/prod/terraform.tfstate"
+region       = "us-east-1"
+encrypt      = true
+use_lockfile = true
