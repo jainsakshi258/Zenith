@@ -1,0 +1,90 @@
+# Zenith AI checkout platform assessment
+
+This repository implements the assessment as a local, reviewable reference. It is not a deployed AWS/Cloudflare environment. Account IDs, domains, hosted state buckets, certificates, and GitHub repository settings are intentionally placeholders; no credentials or private keys belong in this repository.
+
+## What is included
+
+- `modules/assets`: private, versioned, encrypted S3 bucket and a narrowly scoped EKS IRSA reader role.
+- `modules/network` and `modules/eks`: isolated VPCs, multi-AZ EKS managed node groups, EKS OIDC, Karpenter roles/queue, and the AWS Load Balancer Controller role.
+- `envs/prod` and `envs/staging`: separate remote state keys and environment configurations. Staging uses a separate VPC in the same AWS account, smaller nodes, one shared NAT gateway, the production ECR repository, Cloudflare DNS without WAF, and its own private assets bucket.
+- `.github/workflows/ci.yml`: unit tests, container build, Trivy gate, GitHub OIDC/ECR publishing, staging promotion + health gate, then production approval + health gate.
+- `deploy/argocd`: app-of-apps root and per-cluster ApplicationSets for checkout and platform controllers.
+- `deploy/k8s`: HTTPS-only ALB ingress, `/healthz`, Argo Rollouts canary, health analysis, Karpenter node pools, and environment overlays.
+- `app/` and `Dockerfile`: dependency-free HTTP demo service and container health check.
+- `SECURITY.md`, `ON-CALL.md`, `COST_NOTES.md`, `dashboards.md`, and `docs/bug-fix-notes.md`: operational decisions and assessment-specific findings.
+
+## Key Decisions
+
+1. **Separate staging VPC instead of a second AWS account.** This reduces setup overhead and still avoids overlapping production/staging CIDRs and most network-level blast radius. It does not isolate IAM, billing, quotas, or account-level control-plane risk; a real production platform should put staging in a separate account.
+2. **Private EKS API and nodes; public ALB only.** This narrows the attack surface and lets Argo CD reconcile from inside each cluster. Initial cluster access and emergency administration require a controlled private-network path; CI does not need cluster-admin credentials.
+3. **Karpenter plus a small managed node group.** The managed group provides reliable bootstrap/system capacity; Karpenter handles workload scale-out and consolidation. This is more operationally complex than one autoscaler and needs careful disruption budgets and capacity limits.
+4. **One immutable ECR repository shared across environments.** It avoids duplicate image storage and ensures staging and production promote the same digest. It couples environments to one account/region and requires strict repository IAM and retention.
+5. **Cloudflare DNS/proxy in both environments, WAF only in production.** This preserves the production edge path in staging while limiting WAF cost and tuning noise. Staging consequently has weaker L7 protection and is not a production security boundary.
+6. **GitOps owns Kubernetes state; CI only publishes and changes the desired image digest.** This avoids long-lived cluster credentials in GitHub and makes rollback a Git change. A GitHub Environment approval and external health URL are required to promote.
+7. **Postgres is deliberately not provisioned.** `postgres_secret_arn` is only a future integration point; the runbook describes a proposed backup/restore plan without pretending a database exists.
+
+## Prerequisites and one-time setup
+
+1. Create a private, versioned, encrypted S3 bucket for Terraform state with public access blocked and TLS-only bucket policy. The backend bucket must exist before `terraform init`; use separate state keys shown in `envs/{prod,staging}/backend.hcl.example`. S3 native state locking (`use_lockfile`) requires Terraform 1.10 or later.
+2. Use an AWS identity permitted to create the listed VPC/EKS/IAM/S3/ECR resources and to access the remote state bucket. Configure AWS credentials with a short-lived role/profile outside this repository.
+3. Create a Cloudflare API token with zone DNS edit permissions; production additionally needs managed WAF ruleset and Custom Hostnames/SaaS permissions. Export it as `TF_VAR_cloudflare_api_token` in the shell that runs Terraform. Never write it into a committed tfvars file.
+4. Copy each `terraform.tfvars.example` to an untracked `terraform.tfvars`; supply globally unique bucket names, real zone IDs, repository owner/name, origin DNS names, and non-overlapping CIDRs.
+5. Replace `YOUR_GITHUB_OWNER/YOUR_REPOSITORY` in Argo CD manifests. Configure GitHub repository variables `AWS_REGION`, `ECR_REPOSITORY`, `AWS_PUBLISH_ROLE_ARN`, `STAGING_HEALTH_URL`, and `PROD_HEALTH_URL` (base HTTPS URLs without a trailing slash). Configure protected GitHub Environments named `staging` and `production`; add required reviewers to both (at least one reviewer for production). Set repository variable `PAUSE_PROD_DEPLOYS=true` to pause production promotion.
+6. Configure cluster access entries/Argo CD cluster credentials, label each registered Argo CD cluster with `environment=staging` or `environment=prod`, register the public Karpenter OCI Helm repository with OCI enabled, install Argo CD, and bootstrap its root application from `deploy/argocd/root.yaml`.
+7. Refresh the Cloudflare IPv4/IPv6 lists in both example tfvars files from the official endpoints ([IPv4](https://www.cloudflare.com/ips-v4), [IPv6](https://www.cloudflare.com/ips-v6)) before applying. After Terraform creates the clusters and role ARNs, replace the `REPLACE_WITH_*` values in `deploy/k8s/base/ingress.yaml` (including `terraform output -raw cloudflare_alb_security_group_id`), `deploy/k8s/base/serviceaccount.yaml`, `deploy/k8s/overlays/{prod,staging}/karpenter.yaml`, and `deploy/argocd/platform/{prod,staging}`. Supply an ACM certificate ARN before syncing the ingress. Bootstrap the platform controllers and checkout app through Argo CD; once the ingress creates its ALB, update `origin_hostname` to that ALB DNS name and re-apply Terraform to point Cloudflare at the real origin. Replace example hostnames with your actual Cloudflare names. A real Cloudflare-for-SaaS hostname remains pending until its ownership and certificate validation records are published.
+
+No AWS, Cloudflare, or GitHub credentials were present in the environment where this local implementation was prepared. A portable Terraform CLI was installed in a temporary directory to validate HCL, but remote-state initialization and real plans were blocked by missing AWS credentials and the placeholder state bucket. Consequently, no cloud resources, certificates, URLs, plan files, or GitHub Actions runs are claimed as provisioned.
+
+## Terraform commands
+
+Run these commands from PowerShell. First provision and secure the remote state bucket separately; the backend files are examples, not a bucket bootstrap.
+
+```powershell
+# Configure the prod backend and real variables. These local files are ignored by Git.
+Copy-Item envs/prod/backend.hcl.example envs/prod/backend.hcl
+Copy-Item envs/prod/terraform.tfvars.example envs/prod/terraform.tfvars
+# Edit the two copied files and set TF_VAR_cloudflare_api_token securely.
+terraform -chdir=envs/prod init -backend-config=backend.hcl
+terraform fmt -check -recursive
+terraform -chdir=envs/prod validate
+terraform -chdir=envs/prod plan -var-file=terraform.tfvars -out=../../artifacts/prod.tfplan
+terraform -chdir=envs/prod show -no-color ../../artifacts/prod.tfplan > artifacts/prod.plan.txt
+terraform -chdir=envs/prod apply ../../artifacts/prod.tfplan
+
+# Staging uses a distinct state key/VPC and reads the production ECR repository.
+Copy-Item envs/staging/backend.hcl.example envs/staging/backend.hcl
+Copy-Item envs/staging/terraform.tfvars.example envs/staging/terraform.tfvars
+# Edit the copied files and set TF_VAR_cloudflare_api_token securely.
+terraform -chdir=envs/staging init -backend-config=backend.hcl
+terraform fmt -check -recursive
+terraform -chdir=envs/staging validate
+terraform -chdir=envs/staging plan -var-file=terraform.tfvars -out=../../artifacts/staging.tfplan
+terraform -chdir=envs/staging show -no-color ../../artifacts/staging.tfplan > artifacts/staging.plan.txt
+terraform -chdir=envs/staging apply ../../artifacts/staging.tfplan
+```
+
+`artifacts/*.tfplan` may contain sensitive values: keep both saved plans and rendered plans private, do not commit them, and expire them after use. This assessment workspace had no Terraform binary, AWS credentials, Cloudflare token, or pre-created backend. HCL validation was run with a temporary Terraform CLI, but a real plan cannot be produced here. See [docs/validation-log.md](docs/validation-log.md) for exact command results and blocker logs.
+
+## CI artifact and promotion flow
+
+1. A push to `main` runs Python unit tests, builds the root-context `Dockerfile`, and scans that exact local image. HIGH/CRITICAL findings fail the workflow.
+2. Only after scan success does GitHub request a short-lived AWS role via OIDC, log in to ECR, and push immutable SHA and (for `vMAJOR.MINOR.PATCH`) SemVer tags. ECR returns the image digest.
+3. The protected `staging` Environment gates a commit of that digest to the staging Kustomize overlay. Argo CD syncs the commit; the workflow then polls `STAGING_HEALTH_URL/healthz`. Production cannot run if this job fails.
+4. The protected `production` Environment gates the same digest promotion. The job updates the prod overlay and checks `PROD_HEALTH_URL/healthz`; a failed health check Git-reverts the promotion commit when a previous known-good digest exists. If no known-good digest was bootstrapped, the job reports that condition rather than reverting to a fake image.
+5. `PAUSE_PROD_DEPLOYS=true` (or `workflow_dispatch` input `pause_prod_deploy=true`) skips production while retaining the staging result. Promotion commits change only the overlay YAML and are excluded from the build trigger to avoid recursive builds.
+
+For manual rollback after a verified previous digest is selected:
+
+```powershell
+pwsh ./scripts/rollback.ps1 -Environment prod -Digest sha256:PUT_64_LOWERCASE_HEX_DIGEST_HERE
+```
+
+The script updates the Argo CD target, creates a Git commit, and pushes it; Argo CD then reconciles the prior image. It deliberately refuses a tag-only rollback.
+
+## Optional technical questions (three)
+
+**Q1 — External network access fails, but ClusterIP DNS works (not DNS):** inspect egress routing and policy, not name resolution. Common causes are missing/failed NAT routes for private subnets, restrictive NetworkPolicy/security-group egress, or missing proxy configuration. Test the pod's route, TCP connect, and NAT/flow logs separately.
+
+**Q2 — Overlapping VPC CIDRs:** two VPCs with intersecting IP ranges cannot be routed unambiguously over peering/TGW/VPN. The cheapest durable fix is usually to allocate non-overlapping CIDRs before connecting them. If renumbering is impossible, use a narrowly scoped NAT/proxy translation boundary; it adds operational complexity and should not be the default.
+
+**Q3 — Rollback after adding a NOT NULL column:** use expand/contract. Add the column nullable or with a safe default, deploy code that dual-writes and tolerates nulls, backfill, then enforce NOT NULL only after all old readers are gone. Roll back application code first while the additive schema remains backward compatible; do not immediately reverse a destructive migration.
