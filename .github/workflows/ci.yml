@@ -1,0 +1,214 @@
+name: checkout-ci
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore:
+      - "deploy/k8s/overlays/**"
+      - "README.md"
+      - "docs/**"
+  workflow_dispatch:
+    inputs:
+      pause_prod_deploy:
+        description: "Build and stage, but do not promote to production"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checkout-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+
+jobs:
+  build-test-scan-publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      image_tag: ${{ steps.meta.outputs.image_tag }}
+      registry: ${{ steps.login-ecr.outputs.registry }}
+      digest: ${{ steps.publish.outputs.digest }}
+      image_uri: ${{ steps.publish.outputs.image_uri }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Require configured ECR repository
+        run: test -n "$ECR_REPOSITORY" || { echo "Repository variable ECR_REPOSITORY is required" >&2; exit 1; }
+      - name: Compute immutable image tags
+        id: meta
+        shell: bash
+        run: |
+          echo "image_tag=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "semver_tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build from repository root
+        run: docker build --file ./Dockerfile --tag checkout:${{ steps.meta.outputs.image_tag }} .
+      - name: Fail on high or critical vulnerabilities
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: checkout:${{ steps.meta.outputs.image_tag }}
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+      - name: Configure short-lived AWS credentials via GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_PUBLISH_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: github-checkout-publish
+      - name: Login to ECR using the fresh OIDC session
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - name: Publish the exact scanned image with SHA and optional SemVer tags
+        id: publish
+        shell: bash
+        env:
+          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          IMAGE_TAG: ${{ steps.meta.outputs.image_tag }}
+          SEMVER_TAG: ${{ steps.meta.outputs.semver_tag }}
+        run: |
+          docker tag "checkout:$IMAGE_TAG" "$REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+          docker push "$REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+          if [[ -n "$SEMVER_TAG" ]]; then
+            docker tag "$REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" "$REGISTRY/$ECR_REPOSITORY:$SEMVER_TAG"
+            docker push "$REGISTRY/$ECR_REPOSITORY:$SEMVER_TAG"
+          fi
+          digest="$(aws ecr describe-images \
+            --repository-name "$ECR_REPOSITORY" \
+            --image-ids imageTag="$IMAGE_TAG" \
+            --query 'imageDetails[0].imageDigest' \
+            --output text)"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "Invalid image digest returned by ECR: $digest" >&2; exit 1; }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "image_uri=$REGISTRY/$ECR_REPOSITORY" >> "$GITHUB_OUTPUT"
+
+  # GitHub requires reviewers configured on the staging Environment before this job can run.
+  promote-staging:
+    needs: build-test-scan-publish
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    environment: staging
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Set the staging target to the published digest
+        env:
+          IMAGE_URI: ${{ needs.build-test-scan-publish.outputs.image_uri }}
+          IMAGE_DIGEST: ${{ needs.build-test-scan-publish.outputs.digest }}
+        run: |
+          python scripts/promote.py staging "$IMAGE_URI" "$IMAGE_DIGEST"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add deploy/k8s/overlays/staging/kustomization.yaml
+          if ! git diff --cached --quiet; then
+            git commit -m "deploy(staging): promote $IMAGE_DIGEST"
+            git push origin HEAD:main
+          else
+            echo "Staging already targets this image digest; no GitOps change is needed."
+          fi
+      - name: Wait for staging health check
+        env:
+          HEALTH_URL: ${{ vars.STAGING_HEALTH_URL }}
+        run: |
+          test -n "$HEALTH_URL" || { echo "STAGING_HEALTH_URL is required" >&2; exit 1; }
+          for attempt in $(seq 1 30); do
+            status="$(curl --silent --output /dev/null --write-out '%{http_code}' \
+              --connect-timeout 5 --max-time 10 "$HEALTH_URL/healthz" || true)"
+            if [ "$status" = "200" ]; then
+              echo "Staging health gate passed on attempt $attempt"
+              exit 0
+            fi
+            echo "Staging health gate attempt $attempt returned HTTP $status"
+            sleep 10
+          done
+          echo "Staging health gate failed after 30 attempts" >&2
+          exit 1
+
+  # This is intentionally a second approval gate; a failed staging gate blocks this dependent job.
+  promote-production:
+    needs: [build-test-scan-publish, promote-staging]
+    # The repository variable and manual input are independent emergency pause controls.
+    if: ${{ github.ref == 'refs/heads/main' && vars.PAUSE_PROD_DEPLOYS != 'true' && inputs.pause_prod_deploy != true }}
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Capture the currently promoted digest for rollback
+        id: previous
+        run: |
+          python -c "import re; from pathlib import Path; text=Path('deploy/k8s/overlays/prod/kustomization.yaml').read_text(); match=re.search(r'(?m)^\\s*digest:\\s*(sha256:[0-9a-f]{64})$', text); print(f'digest={match.group(1) if match else \"\"}')" >> "$GITHUB_OUTPUT"
+      - name: Promote the exact staging digest to production
+        id: promote
+        env:
+          IMAGE_URI: ${{ needs.build-test-scan-publish.outputs.image_uri }}
+          IMAGE_DIGEST: ${{ needs.build-test-scan-publish.outputs.digest }}
+        run: |
+          python scripts/promote.py prod "$IMAGE_URI" "$IMAGE_DIGEST"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add deploy/k8s/overlays/prod/kustomization.yaml
+          if ! git diff --cached --quiet; then
+            git commit -m "deploy(prod): promote $IMAGE_DIGEST"
+            echo "promotion_commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+            git push origin HEAD:main
+          else
+            echo "promotion_commit=NO_CHANGE" >> "$GITHUB_OUTPUT"
+            echo "Production already targets this image digest; no GitOps change is needed."
+          fi
+      - name: Wait for production health check
+        env:
+          HEALTH_URL: ${{ vars.PROD_HEALTH_URL }}
+        run: |
+          test -n "$HEALTH_URL" || { echo "PROD_HEALTH_URL is required" >&2; exit 1; }
+          for attempt in $(seq 1 30); do
+            status="$(curl --silent --output /dev/null --write-out '%{http_code}' \
+              --connect-timeout 5 --max-time 10 "$HEALTH_URL/healthz" || true)"
+            if [ "$status" = "200" ]; then
+              echo "Production health gate passed on attempt $attempt"
+              exit 0
+            fi
+            echo "Production health gate attempt $attempt returned HTTP $status"
+            sleep 10
+          done
+          echo "Production health gate failed after 30 attempts" >&2
+          exit 1
+      # On failed health, revert the exact GitOps promotion commit to restore the previous digest.
+      - name: Revert the failed production promotion
+        if: ${{ failure() && steps.previous.outputs.digest != '' && steps.previous.outputs.digest != 'sha256:0000000000000000000000000000000000000000000000000000000000000000' && steps.promote.outputs.promotion_commit != '' && steps.promote.outputs.promotion_commit != 'NO_CHANGE' }}
+        env:
+          PROMOTION_COMMIT: ${{ steps.promote.outputs.promotion_commit }}
+        run: |
+          if [ -z "$PROMOTION_COMMIT" ]; then
+            echo "Production promotion commit is unavailable; manual rollback is required" >&2
+            exit 1
+          fi
+          git revert --no-edit "$PROMOTION_COMMIT"
+          git push origin HEAD:main
+      - name: Report that no known-good production digest exists
+        if: ${{ failure() && (steps.previous.outputs.digest == '' || steps.previous.outputs.digest == 'sha256:0000000000000000000000000000000000000000000000000000000000000000') }}
+        run: |
+          echo "No previous known-good production digest is configured. Restore a verified digest with scripts/rollback.ps1." >&2
+          exit 1

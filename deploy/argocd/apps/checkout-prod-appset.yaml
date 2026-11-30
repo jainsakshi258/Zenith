@@ -1,0 +1,36 @@
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: zenith-checkout-prod
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "20"
+spec:
+  goTemplate: true
+  generators:
+    - clusters:
+        selector:
+          matchLabels:
+            environment: prod
+  template:
+    metadata:
+      name: checkout-{{name}}
+      labels:
+        environment: "{{metadata.labels.environment}}"
+      annotations:
+        argocd.argoproj.io/sync-wave: "20"
+    spec:
+      project: default
+      source:
+        repoURL: https://github.com/YOUR_GITHUB_OWNER/YOUR_REPOSITORY.git
+        targetRevision: main
+        path: deploy/k8s/overlays/{{metadata.labels.environment}}
+      destination:
+        server: "{{server}}"
+        namespace: checkout
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=true

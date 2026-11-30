@@ -1,0 +1,4 @@
+resources:
+  - karpenter.yaml
+  - aws-load-balancer-controller.yaml
+  - argo-rollouts.yaml
