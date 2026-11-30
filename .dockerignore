@@ -1,0 +1,10 @@
+.git
+.terraform
+**/.terraform
+**/*.tfstate*
+**/*.tfplan
+**/terraform.tfvars
+**/backend.hcl
+__pycache__
+.pytest_cache
+
