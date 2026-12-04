@@ -1,6 +1,6 @@
 # Validation log
 
-This log records commands actually run in the assessment workspace. It distinguishes syntax/unit checks from cloud operations that could not run. No AWS resources were applied and no GitHub Actions workflow was triggered.
+This log records commands actually run in the assessment workspace. It distinguishes syntax/unit checks from cloud operations that could not run. No AWS resources were applied. The push to the private [jainsakshi258/Zenith repository](https://github.com/jainsakshi258/Zenith) triggered GitHub Actions run [#1](https://github.com/jainsakshi258/Zenith/actions/runs/47405727324), which failed before tests because `trivy-action@v0.28.0` references unavailable nested `setup-trivy@v0.2.1`. The workflow now uses a verified v0.36.0 SHA locally; that fix has not yet been pushed or verified by a second live run.
 
 ## Passed checks
 
@@ -13,11 +13,11 @@ This log records commands actually run in the assessment workspace. It distingui
 | Final Terraform recheck with `terraform init -backend=false -reconfigure`, `terraform fmt -recursive`, `terraform fmt -check -recursive`, and both environment validations | **PASS** — Terraform v1.17.2 initialized the modules/providers without contacting the S3 backend, formatting passed, and both configurations returned `Success! The configuration is valid.` |
 | `kubectl kustomize deploy\k8s\overlays\staging` and `...\prod` | **PASS** — both environment overlays built. |
 | `kubectl kustomize deploy\argocd\platform\staging` and `...\prod` | **PASS** — both controller overlays built. |
-| `docker build --pull --file Dockerfile --tag zenith-checkout:local .` | **PASS** — final `linux/amd64` image built; ID `sha256:f6525433204006dd66c99e4d452d5e171ca63440b2965ff2925981ebf791ccba`. |
-| Live container `/healthz`, `/missing`, and Docker healthcheck | **PASS** — `/healthz` returned 200 JSON, `/missing` returned 404, Docker health state was `healthy`; actual logs are below. |
-| Trivy `0.76.2` HIGH/CRITICAL scan of the final exported image | **PASS** — exit code `0`, 0 Alpine OS findings and 0 Python package findings, without `--ignore-unfixed`. |
+| `docker build --pull --no-cache --file Dockerfile --tag zenith-checkout:local .` | **PASS** — refreshed Alpine packages; the no-cache build was required because a cached `apk upgrade` layer retained outdated packages. |
+| Live container `/healthz`, `/missing`, and Docker healthcheck | **PASS** — `/healthz` returned 200 JSON, `/missing` returned 404, and the final container reached Docker health state `healthy`. |
+| Trivy `0.76.2` HIGH/CRITICAL scan of the refreshed image | **PASS** — exit code `0`, 0 Alpine OS findings and 0 Python package findings, without `--ignore-unfixed`. An initial scan of the stale cached image found 7 HIGH Alpine findings; rebuilding without cache removed them. |
 | PyYAML parse of repository `*.yaml` and `*.yml` files | **PASS** — `PASS: parsed 24 YAML/YML files`. PyYAML was installed into a temporary directory only. |
-| `go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -color=false .github\workflows\ci.yml` | **PASS** — actionlint v1.7.12 reported no workflow or expression errors. |
+| `go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -color=false .github\workflows\ci.yml` | **PASS** — actionlint v1.7.12 reported no workflow or expression errors after updating the Trivy action pin locally. |
 
 Final unit-test output:
 
@@ -86,9 +86,9 @@ Docker Desktop was initially stopped. The first `docker info` failed with exit c
 ERROR: failed to connect to the docker API at npipe:////./pipe/dockerDesktopLinuxEngine; check if the path is correct and if the daemon is running: open //./pipe/dockerDesktopLinuxEngine: The system cannot find the file specified.
 ```
 
-Docker Desktop was then started with `docker desktop start`; the Linux engine reported version `29.8.1`. The final image was built from the repository root with `docker build --pull --file Dockerfile --tag zenith-checkout:local .`. It completed successfully for `linux/amd64`; the final image ID was `sha256:f6525433204006dd66c99e4d452d5e171ca63440b2965ff2925981ebf791ccba` (86,678,829 bytes).
+Docker Desktop was then started with `docker desktop start`; the Linux engine reported version `29.8.1`. The latest image was built from the repository root with `docker build --pull --no-cache --file Dockerfile --tag zenith-checkout:local .`. It completed successfully for `linux/amd64`; `--no-cache` ensured the `apk upgrade` layer fetched the current packages instead of reusing a stale layer.
 
-The final container ran with Docker health state `healthy`. Live HTTP checks and actual structured logs:
+The final no-cache container reached Docker health state `healthy`. Live HTTP checks and structured logs from the container run:
 
 ```text
 GET /healthz -> 200 {"status":"ok"}
@@ -100,7 +100,7 @@ GET /missing -> 404
 {"level": "INFO", "message": "\"GET /missing HTTP/1.1\" 404 -", "client": "172.17.0.1"}
 ```
 
-Trivy `0.76.2` scanned the exported final image using the same HIGH/CRITICAL failure threshold as CI, without suppressing unfixed findings. The image was exported and scanned with:
+Trivy `0.76.2` scanned the exported no-cache image using the same HIGH/CRITICAL failure threshold as CI, without suppressing unfixed findings. The image was exported and scanned with:
 
 ```powershell
 docker save --output "$env:TEMP\zenith-assessment-trivy\zenith-checkout-final.tar" zenith-checkout:local
@@ -123,14 +123,14 @@ Target                                                       Type       Vulnerab
 usr/local/lib/python3.12/site-packages/pip-25.0.1...       python-pkg 0
 ```
 
-The scan command exited `0`; no HIGH or CRITICAL findings were reported. The investigation also captured real failing scans, rather than weakening the CI gate:
+The refreshed vulnerability database found 7 HIGH Alpine findings in the cached image. After rebuilding without cache, the scan command exited `0`; no HIGH or CRITICAL findings were reported in the refreshed image. The investigation also captured real failing scans, rather than weakening the CI gate:
 
 - The original Debian 13.7 image had `Total: 4 (HIGH: 4, CRITICAL: 0)` with fixed packages: apt/libapt-pkg (`CVE-2026-109518`), libzstd1 (`CVE-2026-124851`), and zlib1g (`CVE-2026-85091`). Updating Debian packages removed those fixable findings, but a scan without `--ignore-unfixed` then reported `Total: 53 (HIGH: 53, CRITICAL: 0)`.
 - An unpatched Alpine 3.24.4 image reported `Total: 16 (HIGH: 16, CRITICAL: 0)`, including outdated `krb5-libs`. Adding `RUN apk upgrade --no-cache` updated the OS packages; the final no-suppression scan then reported zero HIGH/CRITICAL issues.
 
 The Dockerfile uses Alpine because this dependency-free Python demo runs correctly on musl, and the refreshed package set passes the configured gate. If native Python dependencies are added later, validate their Alpine/musl compatibility and repeat the image scan.
 
-`trivy`, `aws`, `gh`, and `terraform` were initially absent from `PATH`. Terraform was downloaded temporarily for syntax validation, and Trivy was run from its official container image. AWS/GitHub CLIs and credentials are still unavailable; no cloud plan, publish, or live Actions run is claimed.
+Terraform v1.17.2 is now installed user-scoped and was used for backend-disabled initialization, formatting, and both environment validations. Trivy was run from its official container image. The AWS and GitHub CLIs, AWS/Cloudflare credentials, and a real state backend are unavailable; no cloud plan, publish, or deployment is claimed. The only live Actions run was the failed push run described above; the corrected Trivy action pin remains local pending a push.
 
 ## Validation issues found and fixed
 
@@ -150,12 +150,12 @@ An argument named "tls_1_3" is not expected here. Did you mean "tls13"?
 
 The unsupported managed-ruleset version argument was removed and the Cloudflare setting was corrected to `tls13`. Both production and staging Terraform validation passed afterward.
 
-## CI assignment errors (provided by the PDF, not from a live run)
+## CI assignment errors and live run
 
-The three supplied CI messages and their dependency analysis are transcribed in [bug-fix-notes.md](bug-fix-notes.md). They are assignment-provided evidence: missing Dockerfile/build context is the root cause of Trivy's missing local image; the expired AWS session is a separate OIDC/ECR authentication failure. No real GitHub Actions job logs were available in this workspace.
+The three supplied CI messages and their dependency analysis are transcribed in [bug-fix-notes.md](bug-fix-notes.md). They are assignment-provided evidence: missing Dockerfile/build context is the root cause of Trivy's missing local image; the expired AWS session is a separate OIDC/ECR authentication failure. The separate live push run failed before tests with `Unable to resolve action aquasecurity/setup-trivy@v0.2.1`; this was a nested dependency of the SHA-pinned Trivy action, not a direct workflow reference. The local workflow now pins Trivy action v0.36.0, whose metadata pins setup-trivy v0.2.6. A second live run has not yet verified the fix.
 
 The workflow also runs on pull requests without `id-token: write`. Publishing is a separate job that receives the *same scanned image* via a one-day Actions artifact; it does not rebuild. Publishing is limited to main/tag push events and verifies immutable ECR tags are either absent or already reference the scanned image before pushing/retrying.
 
 ## Remaining external deliverables
 
-This folder began without a Git repository, configured author, GitHub CLI, remote, or authenticated GitHub session. A local history was created with Copilot as the author and the required co-author trailer; its final commit count is recorded in Git. It has no remote and has not been published. The public GitHub repository and live CI run remain unfulfilled until an owner creates/provides a remote and pushes with their own authorized GitHub credentials. Do not publish the confidential assessment PDF; it is excluded by `.gitignore`.
+The private [jainsakshi258/Zenith repository](https://github.com/jainsakshi258/Zenith) exists and the local `main` branch was pushed. The Trivy action fix and documentation updates in this working tree have not yet been committed or pushed. A second GitHub Actions run is required to verify the fix; publishing and environment promotion may also require repository variables, AWS OIDC configuration, protected-environment approvals, and health URLs. No AWS resources were applied. Do not publish the confidential assessment PDF; it is excluded by `.gitignore`.
