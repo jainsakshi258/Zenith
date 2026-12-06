@@ -12,6 +12,7 @@ This log records commands actually run in the assessment workspace. It distingui
 | `terraform -chdir=envs/staging validate -no-color` | **PASS** — `Success! The configuration is valid.` |
 | Final Terraform recheck with `terraform init -backend=false -reconfigure`, `terraform fmt -recursive`, `terraform fmt -check -recursive`, and both environment validations | **PASS** — Terraform v1.17.2 initialized the modules/providers without contacting the S3 backend, formatting passed, and both configurations returned `Success! The configuration is valid.` |
 | Isolated assets-module plan | **PASS** — An AWS v5.100.0 plan of `modules/assets` with dummy credentials and `-refresh=false` returned `Plan: 8 to add, 0 to change, 0 to destroy`. The plan showed the public-access block, KMS encryption, aud/sub IRSA conditions, and bucket-scoped read policy. |
+| `terraform -chdir=modules/assets test -no-color` | **PASS** — The provider-mocked assets-module test passed 1 run, 0 failures, covering public-access blocks, ownership, versioning, KMS encryption, exact IRSA subject/audience, and read-only IAM actions. |
 | `kubectl kustomize deploy\k8s\overlays\staging` and `...\prod` | **PASS** — both environment overlays built. |
 | `kubectl kustomize deploy\argocd\platform\staging` and `...\prod` | **PASS** — both controller overlays built. |
 | `docker build --pull --no-cache --file Dockerfile --tag zenith-checkout:local .` | **PASS** — refreshed Alpine packages; the no-cache build was required because a cached `apk upgrade` layer retained outdated packages. |
