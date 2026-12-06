@@ -7,7 +7,7 @@ output "assets_bucket" {
 }
 
 output "assets_reader_role_arn" {
-  value = module.assets.reader_role_arn
+  value = module.assets.assets_reader_role_arn
 }
 
 output "shared_ecr_repository_url" {

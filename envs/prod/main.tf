@@ -38,12 +38,14 @@ module "eks" {
 }
 
 module "assets" {
-  source            = "../../modules/assets"
-  bucket_name       = var.assets_bucket_name
-  env               = "prod"
-  oidc_provider_arn = module.eks.oidc_provider_arn
-  oidc_issuer_url   = module.eks.oidc_issuer_url
-  tags              = local.tags
+  source                     = "../../modules/assets"
+  bucket_name                = var.assets_bucket_name
+  env                        = "prod"
+  oidc_provider_arn          = module.eks.oidc_provider_arn
+  oidc_provider_url          = module.eks.oidc_issuer_url
+  kubernetes_namespace       = "checkout"
+  kubernetes_service_account = "checkout"
+  tags                       = local.tags
 }
 
 resource "aws_ecr_repository" "checkout" {

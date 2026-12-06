@@ -53,8 +53,9 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "assets" {
 
   rule {
     apply_server_side_encryption_by_default {
-      sse_algorithm = "AES256"
+      sse_algorithm = "aws:kms"
     }
+    bucket_key_enabled = true
   }
 }
 
@@ -78,14 +79,14 @@ data "aws_iam_policy_document" "irsa" {
 
     condition {
       test     = "StringEquals"
-      variable = "${var.oidc_issuer_url}:aud"
+      variable = "${var.oidc_provider_url}:aud"
       values   = ["sts.amazonaws.com"]
     }
 
     condition {
       test     = "StringEquals"
-      variable = "${var.oidc_issuer_url}:sub"
-      values   = ["system:serviceaccount:${var.namespace}:${var.service_account_name}"]
+      variable = "${var.oidc_provider_url}:sub"
+      values   = ["system:serviceaccount:${var.kubernetes_namespace}:${var.kubernetes_service_account}"]
     }
   }
 }
@@ -100,7 +101,7 @@ data "aws_iam_policy_document" "assets_read" {
   statement {
     sid       = "ReadAssetObjects"
     effect    = "Allow"
-    actions   = ["s3:GetObject"]
+    actions   = ["s3:GetObject", "s3:GetObjectVersion"]
     resources = ["${aws_s3_bucket.assets.arn}/*"]
   }
 

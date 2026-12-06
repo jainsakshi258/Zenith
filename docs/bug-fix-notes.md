@@ -4,12 +4,13 @@
 
 | Defect in supplied snippet | Effect | Correction in this implementation |
 |---|---|---|
-| `aws_iam_role_policy.assets_read` references `aws_iam_role.reader.id`, but only `aws_iam_role.assets_reader` is declared. | Terraform cannot resolve the resource reference; `terraform validate`/`plan` fails before creating the module. | Attach the policy to `aws_iam_role.assets_reader.id`. |
-| `aws_s3_bucket.assets` sets `acl = "public-read"`. | Exposes objects publicly and conflicts with a private asset-bucket design; public ACLs are flagged by IaC security scanners and may be rejected with bucket-owner-enforced ownership. | Remove the ACL, enforce `BucketOwnerEnforced`, block/ignore/restrict all public access, enable versioning and server-side encryption. |
-| Inline policy grants `s3:*` on `*`. | A compromised workload can mutate or delete unrelated buckets and objects, not just read checkout assets. | Grant only `s3:GetObject` on this bucket's object ARNs and `s3:ListBucket` on this bucket ARN. |
-| The shown `data.aws_iam_policy_document.irsa` reference has no corresponding data declaration in the supplied excerpt. | If the excerpt is the complete module, Terraform reports another undeclared data-source reference. The PDF may have omitted other lines, so this is conditional rather than a confirmed defect in unseen code. | Declare the trust document explicitly and constrain it to the EKS OIDC provider, `sts.amazonaws.com` audience, and exact `system:serviceaccount:checkout:checkout` subject. |
+| `aws_iam_role_policy.assets_read` references `aws_iam_role.reader.id`, but only `aws_iam_role.assets_reader` is declared. | Terraform cannot resolve the undeclared resource reference. | Attach the policy to `aws_iam_role.assets_reader.id`. |
+| `aws_s3_bucket.assets` sets `acl = "public-read"`. | Exposes objects publicly and conflicts with a private asset-bucket design. | Remove the ACL, enforce `BucketOwnerEnforced`, and block/ignore/restrict all public access. |
+| Inline policy grants `s3:*` on `*`. | A compromised workload can mutate or delete unrelated buckets and objects. | Grant only `s3:GetObject` and `s3:GetObjectVersion` on this bucket's objects plus `s3:ListBucket` on this bucket ARN. |
+| The shown `data.aws_iam_policy_document.irsa` reference has no corresponding data declaration. | The trust policy is undeclared, so Terraform cannot generate the role assume-policy. | Define the IRSA trust document explicitly and constrain it to the EKS OIDC provider. |
+| The IRSA trust is not constrained to a Kubernetes service account. | Any workload able to obtain a token from the OIDC provider could assume the role. | Add `StringEquals` conditions for both `${issuer}:aud = sts.amazonaws.com` and `${issuer}:sub = system:serviceaccount:<namespace>:<service-account>`. |
 
-`modules/assets` is the corrected implementation. S3 bucket names remain caller-provided because they must be globally unique. The module does not publish an ACL, and bucket-owner-enforced ownership makes ACLs unavailable by design.
+`modules/assets` is the corrected implementation. S3 bucket names remain caller-provided because they must be globally unique. The module does not publish an ACL, bucket-owner-enforced ownership makes ACLs unavailable by design, and encryption uses AWS KMS with bucket-key support. The module also retains server-side encryption, object versioning, and a bucket-policy denial for insecure transport.
 
 ## Pipeline debug: root causes and dependency
 
