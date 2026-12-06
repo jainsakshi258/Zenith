@@ -1,0 +1,42 @@
+groups:
+  - name: checkout-slo-and-cost
+    rules:
+      - alert: CheckoutAvailabilitySLOBurn
+        expr: |
+          (
+            sum(rate(http_server_request_duration_seconds_count{service_name="checkout",http_route="/checkout",http_status_code=~"5.."}[5m]))
+            /
+            sum(rate(http_server_request_duration_seconds_count{service_name="checkout",http_route="/checkout"}[5m]))
+          ) / 0.001 > 14.4
+          and
+          (
+            sum(rate(http_server_request_duration_seconds_count{service_name="checkout",http_route="/checkout",http_status_code=~"5.."}[1h]))
+            /
+            sum(rate(http_server_request_duration_seconds_count{service_name="checkout",http_route="/checkout"}[1h]))
+          ) / 0.001 > 14.4
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "Checkout availability is consuming error budget faster than 14.4x"
+
+      - alert: CheckoutFiveMinuteErrorRateAboveTwoPercent
+        expr: |
+          (
+            sum(rate(http_server_request_duration_seconds_count{service_name="checkout",http_status_code=~"5.."}[5m]))
+            /
+            sum(rate(http_server_request_duration_seconds_count{service_name="checkout"}[5m]))
+          ) > 0.02
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "Checkout 5xx rate exceeded 2% for five minutes"
+
+      - alert: DailyCloudCostThreshold
+        expr: zenith_daily_cost_usd > 500
+        for: 15m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Daily estimated AWS spend exceeded the configured $500 threshold"

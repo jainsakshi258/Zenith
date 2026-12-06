@@ -14,6 +14,6 @@
 
 ## Daily budget guardrail and pause
 
-Terraform creates AWS daily actual-spend budgets with default thresholds of $500/day in production and $150/day in staging, and sends notifications to the configured on-call email. Add SNS/EventBridge/ChatOps routing for the team. AWS billing data is delayed and is not an immediate hard spending limit. Set the GitHub repository variable `PAUSE_PROD_DEPLOYS=true` to stop the production promotion job while keeping staging validation active; reset it only after an authorized review.
+Terraform creates AWS daily actual-spend budgets with default thresholds of $500/day in production and $150/day in staging, and sends notifications to the configured on-call email. Add SNS/EventBridge/ChatOps routing for the team. AWS billing data is delayed and is not an immediate hard spending limit. Set the GitHub repository variable `PAUSE_PROD_DEPLOYS=true` to stop the production promotion job while keeping staging validation active; reset it only after an authorized review. The `check-production-budget` CI job enforces the repository-variable guard before production promotion. If the guard or downstream health gate fails, running promotion remains blocked and no production digest is changed.
 
 The ECR lifecycle policy expires untagged images after seven days and retains at most 100 tagged image versions. S3 versioning is enabled for recoverability; define lifecycle transitions/retention with the data owner before production rather than deleting recoverable asset history by default.

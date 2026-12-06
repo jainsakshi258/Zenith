@@ -231,8 +231,21 @@ jobs:
           git push origin HEAD:main
 
   # This is intentionally a second approval gate; a failed staging gate blocks this dependent job.
-  promote-production:
+  check-production-budget:
     needs: [build-test-scan, publish, promote-staging]
+    if: ${{ github.ref == 'refs/heads/main' && vars.PAUSE_PROD_DEPLOYS != 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Pause production deployments when the cost guardrail is enabled
+        run: |
+          if [[ "${{ vars.PAUSE_PROD_DEPLOYS }}" == "true" ]]; then
+            echo "Production deployments are paused by PAUSE_PROD_DEPLOYS=true" >&2
+            exit 1
+          fi
+          echo "Production deployment pause guard passed"
+
+  promote-production:
+    needs: [build-test-scan, publish, promote-staging, check-production-budget]
     # The repository variable and manual input are independent emergency pause controls.
     if: ${{ github.ref == 'refs/heads/main' && vars.PAUSE_PROD_DEPLOYS != 'true' && inputs.pause_prod_deploy != true }}
     runs-on: ubuntu-latest

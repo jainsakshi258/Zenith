@@ -29,6 +29,13 @@ histogram_quantile(
 )
 ```
 
+## Concrete monitoring assets
+
+- Alert rules: [`monitoring/checkout-alerts.yaml`](monitoring/checkout-alerts.yaml)
+- Grafana dashboard stub: [`monitoring/grafana-checkout-slo.json`](monitoring/grafana-checkout-slo.json)
+
+Validate exporter metric names against the deployed OpenTelemetry instrumentation before installing these alerts. The files are examples, not a claim that VictoriaMetrics, Grafana, Sentry, or an AWS cost exporter is deployed.
+
 ## Three alert rules
 
 ```yaml
@@ -80,3 +87,22 @@ groups:
 ```
 
 The two checkout rules are examples for VictoriaMetrics/Prometheus-compatible alerting; validate actual OTel metric names and absent/zero denominators before enabling pages. The cost metric needs an AWS Budget/Cost Explorer exporter or event bridge adapter; AWS billing is delayed. Independently configure Sentry's issue/volume alert for new unhandled checkout exceptions and route it to the on-call system. The three rules above are the availability SLO burn, five-minute error rate, and daily cost threshold.
+
+Add a latency-specific operational alert in addition to the three required rules:
+
+```yaml
+- alert: CheckoutP95LatencyAbove300ms
+  expr: |
+    histogram_quantile(0.95,
+      sum by (le) (
+        rate(http_server_request_duration_seconds_bucket{service_name="checkout",http_route="/checkout"}[5m])
+      )
+    ) > 0.300
+  for: 5m
+  labels:
+    severity: warning
+  annotations:
+    summary: "Checkout P95 latency exceeded 300 ms"
+```
+
+Configure Sentry with a production release tag equal to the immutable image SHA and alert on a significant increase in unresolved errors or failure volume. Never include payment data, tokens, or PII in metrics or Sentry payloads.
