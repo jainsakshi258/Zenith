@@ -176,12 +176,19 @@ jobs:
     environment: staging
     permissions:
       contents: write
+    outputs:
+      promotion_commit: ${{ steps.promote.outputs.promotion_commit }}
     steps:
       - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6
         with:
           ref: main
           token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Capture the currently promoted staging digest
+        id: previous_staging
+        run: |
+          python -c "import re; from pathlib import Path; text=Path('deploy/k8s/overlays/staging/kustomization.yaml').read_text(); match=re.search(r'(?m)^\\s*digest:\\s*(sha256:[0-9a-f]{64})$', text); print(f'digest={match.group(1) if match else \"\"}')" >> "$GITHUB_OUTPUT"
       - name: Set the staging target to the published digest
+        id: promote
         env:
           IMAGE_URI: ${{ needs.publish.outputs.image_uri }}
           IMAGE_DIGEST: ${{ needs.publish.outputs.digest }}
@@ -192,8 +199,10 @@ jobs:
           git add deploy/k8s/overlays/staging/kustomization.yaml
           if ! git diff --cached --quiet; then
             git commit -m "deploy(staging): promote $IMAGE_DIGEST"
+            echo "promotion_commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
             git push origin HEAD:main
           else
+            echo "promotion_commit=NO_CHANGE" >> "$GITHUB_OUTPUT"
             echo "Staging already targets this image digest; no GitOps change is needed."
           fi
       - name: Wait for staging health check
@@ -213,6 +222,13 @@ jobs:
           done
           echo "Staging health gate failed after 30 attempts" >&2
           exit 1
+      - name: Revert the failed staging promotion
+        if: ${{ failure() && steps.previous_staging.outputs.digest != '' && steps.previous_staging.outputs.digest != 'sha256:0000000000000000000000000000000000000000000000000000000000000000' && steps.promote.outputs.promotion_commit != '' && steps.promote.outputs.promotion_commit != 'NO_CHANGE' }}
+        env:
+          PROMOTION_COMMIT: ${{ steps.promote.outputs.promotion_commit }}
+        run: |
+          git revert --no-edit "$PROMOTION_COMMIT"
+          git push origin HEAD:main
 
   # This is intentionally a second approval gate; a failed staging gate blocks this dependent job.
   promote-production:

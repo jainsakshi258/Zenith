@@ -14,6 +14,18 @@
 pwsh ./scripts/rollback.ps1 -Environment prod -Digest sha256:PUT_64_LOWERCASE_HEX_DIGEST_HERE
 ```
 
+Bash/Git Bash equivalent:
+
+```bash
+./scripts/rollback.sh prod sha256:PUT_64_LOWERCASE_HEX_DIGEST_HERE
+```
+
+Omit the digest only when the parent Git revision contains the last known-good overlay and you intentionally want to restore that previous digest:
+
+```bash
+./scripts/rollback.sh prod
+```
+
 Use the last known-good digest from the deployment history/ECR, not a tag. The script commits and pushes the Kustomize change; Argo CD reconciles it. Confirm the rollback commit, Rollout status, ingress health, and service-level signals. If rollback is blocked by a database migration, use the expand/contract procedure and do not reverse an incompatible schema blindly.
 
 ## Communication template
