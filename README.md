@@ -23,6 +23,21 @@ This repository implements the assessment as a local, reviewable reference. It i
 6. **GitOps owns Kubernetes state; CI only publishes and changes the desired image digest.** This avoids long-lived cluster credentials in GitHub and makes rollback a Git change. A GitHub Environment approval and external health URL are required to promote.
 7. **Postgres is deliberately not provisioned.** `postgres_secret_arn` is only a future integration point; the runbook describes a proposed backup/restore plan without pretending a database exists.
 
+## Honest scope and mocks
+
+The following items are intentional assessment-time boundaries, not deployed production services:
+
+| Item | Honest status | Ship next |
+|---|---|---|
+| AWS infrastructure | Terraform modules and environment configurations are implemented and locally validated, but no AWS account, state bucket, or cluster was provisioned. | Supply short-lived AWS credentials and a secured S3 backend, then run plan/apply in a real account and verify every provider resource. |
+| Cloudflare edge | WAF, DNS, origin, and certificate values are examples or placeholders; no zone or TLS resource was created. | Supply real zone IDs, API credentials, DNS names, and ACM/Cloudflare certificates, then test origin routing and WAF behavior. |
+| Checkout service | The HTTP app is real and runnable, but it is a dependency-free demo implementation rather than the checkout business system. | Replace it with the real checkout service, database integration, metrics, tracing, and end-to-end test suite. |
+| Argo CD and deployments | Application and ApplicationSet manifests are real Kubernetes resources, but no cluster or live Argo CD instance reconciled them. | Bootstrap Argo CD in real clusters, register environment-labeled clusters, replace placeholders, and run staged canary/rollback drills. |
+| GitHub Actions and promotion | CI workflow, Trivy gate, and promotion scripts are real, but AWS/ECR variables and protected environments are not configured; no live publish or deployment occurred. | Configure OIDC, ECR, protected environments, health URLs, and reviewers, then run a real publish and promotion with rollback verification. |
+| Database and migration | PostgreSQL is not provisioned and no restore/backup was tested in AWS. | Provision a managed database with secrets, backup, monitoring, restore drills, and an expand/contract migration flow. |
+
+No placeholder is presented as deployed infrastructure. The local checks demonstrate syntax and behavior only; cloud, DNS, database, ECR, and live GitOps outcomes require the real external configuration described above.
+
 ## Prerequisites and one-time setup
 
 1. Create a private, versioned, encrypted S3 bucket for Terraform state with public access blocked and TLS-only bucket policy. The backend bucket must exist before `terraform init`; use separate state keys shown in `envs/{prod,staging}/backend.hcl.example`. S3 native state locking (`use_lockfile`) requires Terraform 1.10 or later.
