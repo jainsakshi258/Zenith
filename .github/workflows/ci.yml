@@ -50,6 +50,10 @@ jobs:
           python-version: "3.12"
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
+      - name: Verify Docker build context
+        run: |
+          test -f Dockerfile || { echo "Dockerfile not found at repository root" >&2; exit 1; }
+          test -f app/__init__.py || { echo "App build context is incomplete" >&2; exit 1; }
       - name: Compute immutable image tags
         id: meta
         shell: bash
@@ -59,8 +63,10 @@ jobs:
             echo "semver_tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
           fi
       - name: Build from repository root
+        # Root cause: build failure prevents image creation, which makes Trivy report image-not-found.
         run: docker build --file ./Dockerfile --tag checkout:${{ steps.meta.outputs.image_tag }} .
       - name: Fail on high or critical vulnerabilities
+        # Trivy is downstream of a successful build; the exact locally built image is scanned before publish.
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: checkout:${{ steps.meta.outputs.image_tag }}
@@ -101,6 +107,7 @@ jobs:
           test -n "$AWS_REGION" || { echo "Repository variable AWS_REGION is required" >&2; exit 1; }
           test -n "${{ vars.AWS_PUBLISH_ROLE_ARN }}" || { echo "Repository variable AWS_PUBLISH_ROLE_ARN is required" >&2; exit 1; }
       - name: Configure short-lived AWS credentials via GitHub OIDC
+        # Independent root cause: obtain fresh credentials immediately before AWS/ECR calls.
         uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
         with:
           role-to-assume: ${{ vars.AWS_PUBLISH_ROLE_ARN }}
