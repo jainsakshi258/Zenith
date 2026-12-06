@@ -20,3 +20,4 @@ build/
 artifacts/*
 !artifacts/.gitkeep
 !artifacts/assets-plan.txt
+!artifacts/env-plan-status.txt

@@ -1,0 +1,18 @@
+Environment Terraform plan status
+
+Production: NOT GENERATED
+Reason: remote S3 backend state bucket and AWS/Cloudflare credentials are placeholders; no real AWS plan can be safely produced here.
+Local checks passed: terraform init -backend=false, terraform fmt -check -recursive, terraform validate.
+
+Staging: NOT GENERATED
+Reason: remote S3 backend state bucket and AWS/Cloudflare credentials are placeholders; no real AWS plan can be safely produced here.
+Local checks passed: terraform init -backend=false, terraform fmt -check -recursive, terraform validate.
+
+To produce and save real plans:
+1. Secure and initialize the example S3 backend for each environment.
+2. Copy the corresponding terraform.tfvars.example to terraform.tfvars and supply real values.
+3. Export TF_VAR_cloudflare_api_token securely.
+4. Run terraform -chdir=envs/prod plan -var-file=terraform.tfvars -out=../../artifacts/prod.tfplan
+5. Run terraform -chdir=envs/staging plan -var-file=terraform.tfvars -out=../../artifacts/staging.tfplan
+
+Do not commit generated .tfplan or plan text files; they may contain sensitive values. Upload them privately or store them in controlled CI artifacts.

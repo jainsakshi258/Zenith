@@ -80,6 +80,17 @@ terraform -chdir=envs/staging apply ../../artifacts/staging.tfplan
 
 `artifacts/*.tfplan` may contain sensitive values: keep both saved plans and rendered plans private, do not commit them, and expire them after use. Terraform v1.17.2 is installed; backend-disabled initialization, formatting, and both environment validations passed. The saved [isolated assets-module plan](artifacts/assets-plan.txt) proves the corrected IRSA/public-access/IAM resources generate a valid plan: `Plan: 8 to add, 0 to change, 0 to destroy`. It uses dummy OIDC values and `-refresh=false`, and is not a real AWS environment plan. No AWS credentials, Cloudflare token, or real backend are configured, so credentialed prod/staging plans cannot be produced here. See [docs/validation-log.md](docs/validation-log.md) for exact command results and blocker logs.
 
+## Deliverables checklist
+
+- [x] Public GitHub repository and incremental commit history.
+- [x] Production and staging Terraform modules, variables, remote-state examples, and environment compositions.
+- [x] Isolated assets-module plan evidence and environment plan-status record in `artifacts/`.
+- [x] Documented Terraform assets-module defects and pipeline root-cause analysis in `docs/bug-fix-notes.md`.
+- [x] GitHub Actions CI/promotions, Argo CD app-of-apps manifests, Kustomize overlays, and Argo Rollouts.
+- [x] Containerized demo service with `/healthz`.
+- [x] README Key Decisions, security, on-call, cost, and observability documentation.
+- [ ] Pipeline-run screenshots and live staging URL: optional deliverables not available until credentials and environments are configured.
+
 ## CI artifact and promotion flow
 
 1. Pull requests and pushes to `main` run Python unit tests, build the root-context `Dockerfile`, and scan the local image. HIGH/CRITICAL findings fail the workflow. The verification job has no `id-token: write` permission.
