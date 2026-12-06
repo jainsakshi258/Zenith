@@ -107,6 +107,22 @@ pwsh ./scripts/rollback.ps1 -Environment prod -Digest sha256:PUT_64_LOWERCASE_HE
 
 The script updates the Argo CD target, creates a Git commit, and pushes it; Argo CD then reconciles the prior image. It deliberately refuses a tag-only rollback.
 
+## Technical deep-dive answers
+
+**Q1 — External hostnames fail but ClusterIP DNS works:** cluster DNS and east-west routing are working. Investigate pod egress routing, private-subnet default routes, NAT/SNAT, security groups, NACLs, NetworkPolicy, and proxy or service-mesh egress. Test an external IP before DNS (`curl` or `nc` to 1.1.1.1:443); an external IP failure points to routing/firewall/egress, while an IP success with hostname failure points back to DNS.
+
+**Q2 — Overlapping VPC CIDRs:** two VPCs using intersecting private ranges cannot be routed unambiguously through peering or Transit Gateway. Prefer a non-overlapping CIDR plan or re-address the smaller/easier VPC; use centralized AWS VPC IPAM. If re-addressing is impractical, narrowly scope PrivateLink or private NAT/translation and accept the added cost and operational complexity.
+
+**Q3 — Rollback after a NOT NULL migration:** use expand/migrate/contract. Make the column nullable or give it a safe default, backfill existing rows, deploy dual-compatible code, and enforce `NOT NULL` only after every old reader/writer is safe. Roll back the application image and preserve the backward-compatible schema; use `DROP NOT NULL` or add a valid default only as a temporary compatibility fix if the old code would otherwise fail inserts.
+
+**Q4 — Logging architecture:** direct pod-to-central-server shipping couples application availability to the logging backend and causes credential, retry, buffering, and fan-out problems. Prefer writing structured logs to stdout/stderr and collecting them with a node-level Fluent Bit, Vector, or OTel Collector agent. Use an aggregator when filtering, enrichment, redaction, multi-sink routing, or centralized buffering is needed; it can be skipped for a small environment that has a reliable managed ingestion path.
+
+**Q5 — Cluster Autoscaler and Karpenter:** do not let both manage the same capacity. Cluster Autoscaler is appropriate for mature fixed ASG/managed-node-group environments with predictable demand. Karpenter is better for heterogeneous, variable application workloads because it provisions right-sized EC2 capacity and consolidates underutilized nodes. Karpenter is a poor fit for very small stable clusters, rigid governance/AMI constraints, highly eviction-sensitive stateful workloads without good PDBs, or teams unable to operate NodePools and disruption budgets.
+
+**Q6 — Moving staging to a second cloud:** change cloud-specific infrastructure, identity, and managed-service integration, but keep the application/container, Kubernetes manifests, GitOps flow, release approvals, OTel/SLO contract, immutable digest promotion, and rollback semantics consistent. Provider-specific Terraform should provision the target network, Kubernetes cluster, registry, secret store, ingress, and workload identity. Test functional and performance parity, registry parity, DNS/TLS, and DR/secret recovery before cutover.
+
+A longer, interview-oriented version of Q1–Q6 is in [docs/technical-questions.md](docs/technical-questions.md).
+
 ## Optional technical questions (three)
 
 **Q1 — External network access fails, but ClusterIP DNS works (not DNS):** inspect egress routing and policy, not name resolution. Common causes are missing/failed NAT routes for private subnets, restrictive NetworkPolicy/security-group egress, or missing proxy configuration. Test the pod's route, TCP connect, and NAT/flow logs separately.
