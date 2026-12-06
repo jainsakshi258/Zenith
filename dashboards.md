@@ -33,6 +33,9 @@ histogram_quantile(
 
 - Alert rules: [`monitoring/checkout-alerts.yaml`](monitoring/checkout-alerts.yaml)
 - Grafana dashboard stub: [`monitoring/grafana-checkout-slo.json`](monitoring/grafana-checkout-slo.json)
+- OTel Collector manifest: [`monitoring/otel-collector.yaml`](monitoring/otel-collector.yaml)
+
+The OTel Collector manifest is a deployment template. It requires the OpenTelemetry Operator and a reachable VictoriaMetrics remote-write endpoint; neither is installed or claimed as deployed by this assessment repository.
 
 Validate exporter metric names against the deployed OpenTelemetry instrumentation before installing these alerts. The files are examples, not a claim that VictoriaMetrics, Grafana, Sentry, or an AWS cost exporter is deployed.
 

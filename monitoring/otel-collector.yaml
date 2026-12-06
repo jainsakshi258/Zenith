@@ -1,0 +1,41 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: observability
+---
+apiVersion: opentelemetry.io/v1beta1
+kind: OpenTelemetryCollector
+metadata:
+  name: checkout-otel
+  namespace: observability
+spec:
+  mode: deployment
+  config:
+    receivers:
+      otlp:
+        protocols:
+          grpc:
+            endpoint: 0.0.0.0:4317
+          http:
+            endpoint: 0.0.0.0:4318
+    processors:
+      batch:
+        timeout: 5s
+        send_batch_size: 512
+      attributes/redact:
+        actions:
+          - key: http.request.header.authorization
+            action: delete
+          - key: http.request.header.cookie
+            action: delete
+          - key: checkout.card_number
+            action: delete
+    exporters:
+      prometheusremotewrite:
+        endpoint: http://victoria-metrics.observability.svc:8428/api/v1/write
+    service:
+      pipelines:
+        metrics:
+          receivers: [otlp]
+          processors: [attributes/redact, batch]
+          exporters: [prometheusremotewrite]
