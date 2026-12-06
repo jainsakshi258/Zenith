@@ -1,0 +1,31 @@
+Isolated assets module plan — AWS provider 5.100.0
+
+Scope:
+- Temporary Terraform root outside the repository
+- aws provider with dummy credentials
+- -refresh=false
+- No -apply, no AWS API mutation
+- No real state backend or AWS account
+
+The plan resolved the module and generated an IRSA role with aud/sub conditions,
+read-only bucket/object policy, public-access block, KMS encryption, versioning,
+TLS-deny bucket policy, and ownership controls.
+
+Plan summary:
+Plan: 8 to add, 0 to change, 0 to destroy.
+
+Resource categories planned:
+- module.assets.aws_s3_bucket.assets
+- module.assets.aws_s3_bucket_public_access_block.assets
+- module.assets.aws_s3_bucket_ownership_controls.assets
+- module.assets.aws_s3_bucket_server_side_encryption_configuration.assets
+- module.assets.aws_s3_bucket_versioning.assets
+- module.assets.aws_s3_bucket_policy.assets
+- module.assets.aws_iam_role.assets_reader
+- module.assets.aws_iam_role_policy.assets_read
+
+IRSA trust conditions shown in the plan:
+- oidc.eks.us-east-1.amazonaws.com/id/EXAMPLE:aud = sts.amazonaws.com
+- oidc.eks.us-east-1.amazonaws.com/id/EXAMPLE:sub = system:serviceaccount:checkout:checkout
+
+This is module-isolation evidence, not a production environment plan.

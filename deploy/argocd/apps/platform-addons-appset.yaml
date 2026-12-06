@@ -20,7 +20,7 @@ spec:
     spec:
       project: default
       source:
-        repoURL: https://github.com/YOUR_GITHUB_OWNER/YOUR_REPOSITORY.git
+        repoURL: https://github.com/jainsakshi258/Zenith.git
         targetRevision: main
         path: deploy/argocd/platform/staging
       destination:

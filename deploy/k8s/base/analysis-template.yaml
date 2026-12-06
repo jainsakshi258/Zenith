@@ -5,13 +5,13 @@ metadata:
   namespace: checkout
 spec:
   metrics:
-    - name: healthz-200
+    - name: healthz-ok
       interval: 30s
       count: 3
-      successCondition: result.status == 200
+      successCondition: result.status == "ok"
       failureLimit: 1
       provider:
         web:
-          url: https://checkout.example.com/healthz
+          url: http://checkout.checkout.svc.cluster.local/healthz
           timeoutSeconds: 5
           jsonPath: "{.status}"

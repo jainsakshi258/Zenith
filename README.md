@@ -78,7 +78,7 @@ terraform -chdir=envs/staging show -no-color ../../artifacts/staging.tfplan > ar
 terraform -chdir=envs/staging apply ../../artifacts/staging.tfplan
 ```
 
-`artifacts/*.tfplan` may contain sensitive values: keep both saved plans and rendered plans private, do not commit them, and expire them after use. Terraform v1.17.2 is installed; backend-disabled initialization, formatting, and both environment validations passed. No AWS credentials, Cloudflare token, or real backend are configured, so a real plan cannot be produced. See [docs/validation-log.md](docs/validation-log.md) for exact command results and blocker logs.
+`artifacts/*.tfplan` may contain sensitive values: keep both saved plans and rendered plans private, do not commit them, and expire them after use. Terraform v1.17.2 is installed; backend-disabled initialization, formatting, and both environment validations passed. The saved [isolated assets-module plan](artifacts/assets-plan.txt) proves the corrected IRSA/public-access/IAM resources generate a valid plan: `Plan: 8 to add, 0 to change, 0 to destroy`. It uses dummy OIDC values and `-refresh=false`, and is not a real AWS environment plan. No AWS credentials, Cloudflare token, or real backend are configured, so credentialed prod/staging plans cannot be produced here. See [docs/validation-log.md](docs/validation-log.md) for exact command results and blocker logs.
 
 ## CI artifact and promotion flow
 
